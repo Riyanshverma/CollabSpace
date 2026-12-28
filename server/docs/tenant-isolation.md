@@ -147,10 +147,10 @@ refreshes.
 
 Tests run against:
 
-`collabspace_test`
+`gitcollab_it_20261226_01`
 
-The test setup refuses to run against a non-local database or the normal
-`collabspace` database.
+The test setup refuses any other database, and any connection that PostgreSQL
+does not see as loopback.
 
 Test data is cleared before every test.
 
@@ -158,18 +158,7 @@ The development database is therefore never used for test data.
 
 ## Reproducing the test environment
 
-First create/recreate the dedicated database:
-
-`node .\scripts\recreate-test-db.mjs`
-
-Then synchronize the disposable database with the Prisma schema:
-
-`$env:DATABASE_URL = <test database URL>`
-
-`npx prisma db push --accept-data-loss`
-
-The repository test setup derives the test database connection from the local
-development connection without exposing credentials.
+Follow "Run API integration tests" in [`docs/testing.md`](../../docs/testing.md).
 
 ## Verification
 

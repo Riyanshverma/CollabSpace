@@ -3,7 +3,7 @@
 CollabSpace uses three intentional layers of tests:
 
 - **Unit tests** exercise pure GitHub parsing and webhook-signature logic without a database.
-- **Integration/API tests** use a separate local PostgreSQL database named `collabspace_test`. They cover route wiring, tenant and repository access boundaries, notifications, and audit behavior.
+- **Integration/API tests** use a separate local PostgreSQL database named `gitcollab_it_20261226_01`. They cover route wiring, tenant and repository access boundaries, notifications, and audit behavior.
 - **Browser tests** use Playwright only for critical user journeys. They run against a manually prepared local or deployed test environment; they never use a production account or repository.
 
 ## Safety rules
@@ -16,9 +16,8 @@ CollabSpace uses three intentional layers of tests:
 ## Prerequisites
 
 1. Start local PostgreSQL.
-2. Create a disposable database called `collabspace_test`.
-3. Copy `server/.env.example` to `server/.env` and set a local `DATABASE_URL` and `JWT_SECRET`.
-4. Install dependencies in both `server` and `client`.
+2. Copy `server/.env.example` to `server/.env` and set a local `DATABASE_URL` and `JWT_SECRET`.
+3. Install dependencies in both `server` and `client`.
 
 ## Run unit tests
 
@@ -31,29 +30,48 @@ These tests cover GitHub closing references such as `Fixes #123` and constant-ti
 
 ## Run API integration tests
 
-Migrate the isolated test database first. The test setup accepts either `collabspace` (and safely derives `collabspace_test`) or an explicit local `collabspace_test` URL.
+The test setup runs only when `DATABASE_URL_TEST` points to a local database named `gitcollab_it_20261226_01`, the same name CI uses. It does not fall back to `DATABASE_URL`. The name is set in `server/tests/setup.ts`.
 
-If you use Docker Desktop, this starts a separate disposable PostgreSQL instance on port `5433`. It does not touch the application's normal database or its Docker services.
+PostgreSQL must also see the connection as coming from and arriving at a loopback address. A container with a published port (`-p 5433:5432`) does not meet this, so the setup refuses it with `PostgreSQL identity check failed`.
 
-```powershell
-docker run -d --name collabspace-test-postgres --restart unless-stopped `
-  -e POSTGRES_USER=collabspace_test `
-  -e POSTGRES_PASSWORD=collabspace_test `
-  -e POSTGRES_DB=collabspace_test `
-  -p 5433:5432 postgres:16-alpine
-```
+### Local PostgreSQL service
+
+This works on Windows, macOS and Linux. Replace `USER` and `PASSWORD` with your local PostgreSQL credentials.
 
 ```powershell
 cd C:\CollabSpace\server
-$env:DATABASE_URL = "postgresql://collabspace_test:collabspace_test@127.0.0.1:5433/collabspace_test"
+$env:DATABASE_URL = "postgresql://USER:PASSWORD@127.0.0.1:5432/collabspace"
+node scripts/recreate-test-db.mjs
+$env:DATABASE_URL = "postgresql://USER:PASSWORD@127.0.0.1:5432/gitcollab_it_20261226_01"
 $env:DATABASE_URL_TEST = $env:DATABASE_URL
 npx prisma migrate deploy
 npm run test:integration
 ```
 
-If you use an existing local PostgreSQL service instead, replace the URL with its local `collabspace_test` database credentials. Never point either variable at a shared or production database.
+The script drops and recreates only `gitcollab_it_20261226_01`. It uses the first URL for the server and credentials, and does not change the `collabspace` database.
 
-The suite clears only `collabspace_test` before each test. It checks that:
+### Docker on Linux
+
+This is what CI does. Stop any PostgreSQL service that already uses port `5432` first.
+
+```bash
+docker run --detach --rm --name gitcollab-test-postgres --network host \
+  --env POSTGRES_USER=ci --env POSTGRES_PASSWORD=ci \
+  --env POSTGRES_DB=gitcollab_it_20261226_01 \
+  postgres:16-alpine postgres -c listen_addresses=127.0.0.1
+
+cd server
+export DATABASE_URL=postgresql://ci:ci@127.0.0.1:5432/gitcollab_it_20261226_01
+export DATABASE_URL_TEST=$DATABASE_URL
+npx prisma migrate deploy
+npm run test:integration
+```
+
+Docker Desktop on Windows and macOS does not share the host network by default, so use a local PostgreSQL service there.
+
+Never point either variable at a shared or production database.
+
+The suite clears only `gitcollab_it_20261226_01` before each test. It checks that:
 
 - a workspace member cannot discover or open a repository they have not joined;
 - a contributor cannot approve their own task claim;
@@ -107,4 +125,5 @@ GitHub Actions runs builds, unit tests, and PostgreSQL-backed API tests on every
 
 - GitHub OAuth and webhook delivery need valid external configuration and cannot be fully mocked as proof of production access.
 - Repository sync imports the accessible GitHub data for the connected account; use the manual checklist to verify revoked GitHub permissions and rate-limit behavior.
+- The Socket.IO tests replace Redis presence with a stand-in, so storing and expiring presence in Redis is not covered.
 - E2E credentials are local environment variables only, never committed secrets.
