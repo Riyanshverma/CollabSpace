@@ -5,13 +5,13 @@ The repository has server unit and PostgreSQL integration tests, client unit tes
 ## Safety requirements
 
 - Never point `DATABASE_URL_TEST` at production, a shared database, or a non-loopback host.
-- Database-backed tests accept only a local PostgreSQL database named `gitcollab_it_20261226_01` and verify both PostgreSQL and client addresses are loopback.
+- Database-backed tests accept only a local PostgreSQL database named `gitcollab_it_20261226_gemini_01` and verify both PostgreSQL and client addresses are loopback.
 - Keep GitHub tokens, webhook secrets, OAuth credentials, and production data out of the repository and test output.
 - Use a dedicated GitHub test repository and test accounts for any live integration checks.
 
 ## Prerequisites
 
-Install Node.js 22 and npm, install dependencies in `server` and `client`, and run a local PostgreSQL instance that accepts TCP connections on loopback. Create a disposable database named `gitcollab_it_20261226_01` and a local database role with permission to create and clear test data.
+Install Node.js 22 and npm, install dependencies in `server` and `client`, and run a local PostgreSQL instance that accepts TCP connections on loopback. Create a disposable database named `gitcollab_it_20261226_gemini_01` and a local database role with permission to create and clear test data.
 
 ## Server unit tests
 
@@ -31,13 +31,17 @@ Set both database variables to the exact disposable database on the local machin
 
 ```powershell
 cd server
-$env:DATABASE_URL_TEST = "postgresql://<local-user>:<local-password>@127.0.0.1:5432/gitcollab_it_20261226_01"
+$env:DATABASE_URL_TEST = "postgresql://<local-user>:<local-password>@127.0.0.1:5432/gitcollab_it_20261226_gemini_01"
 $env:DATABASE_URL = $env:DATABASE_URL_TEST
 npx prisma migrate deploy
 npm run test:integration
 ```
 
-The integration setup rejects a different database name, a remote host, or a non-loopback PostgreSQL/client address. It clears test rows before each test, so use this database only for this suite. Do not run it against your development database.
+The integration setup rejects a different database name, a remote host, or a non-loopback PostgreSQL/client address. A container with a published port (`-p 5433:5432`) is rejected, because PostgreSQL does not see the connection as loopback; CI runs its container with `--network host` on Linux. It clears test rows before each test, so use this database only for this suite. Do not run it against your development database.
+
+The security tests check that GitHub, RepoAtlas and AI routes answer a request for another workspace's resource exactly as they answer one for a resource that does not exist, and that Socket.IO connections cannot join or receive events from a workspace the user does not belong to. See [tenant isolation](../server/docs/tenant-isolation.md).
+
+**Known limitation:** the Socket.IO tests replace Redis presence with a stand-in, so storing and expiring presence in Redis is not covered.
 
 ## Client tests, lint, and build
 
