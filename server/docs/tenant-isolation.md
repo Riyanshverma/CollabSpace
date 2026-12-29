@@ -15,7 +15,7 @@ Connected GitHub repository routes add repository membership checks. Workspace m
 
 ## Test coverage
 
-The database-backed suite includes the security, token, audit, workspace, and task tests under `tests/security` and `tests/`. It exercises cross-workspace reads and writes, role checks, invalid identifiers, refresh-token replay, and rejected operations that must leave data unchanged. The suite is part of `npm run test:integration`.
+The database-backed suite includes the security, token, audit, workspace, and task tests under `tests/security` and `tests/`. It exercises cross-workspace reads and writes, role checks, invalid identifiers, refresh-token rotation, reuse, logout and expiry, and rejected operations that must leave data unchanged. The suite is part of `npm run test:integration`.
 
 The test bootstrap is `tests/setup.ts`. It refuses to run unless `DATABASE_URL_TEST` points to PostgreSQL database `gitcollab_it_20261226_gemini_01` over loopback, and it verifies the PostgreSQL and client addresses before clearing test rows. Never point it at a development, shared, or production database.
 

@@ -37,6 +37,26 @@ Project Analysis, Architecture enhancement, and knowledge embeddings use the cen
 
 Provider integrations and email notifications need their own OAuth or SMTP configuration. Missing optional credentials should leave those integrations unavailable; do not use production credentials in local development.
 
+## Refresh tokens
+
+Refresh tokens are stored as SHA-256 digests. Each sign-in starts one session, and every rotation stays in that session. Using a rotated or logged-out refresh token again ends that session. Other sessions of the same user keep working.
+
+### Upgrading to hashed refresh tokens
+
+The migration `20261229_refresh_token_families` hashes the tokens that are already stored, so signed-in users stay signed in. Tokens rotated before the upgrade are not linked to their replacements. Replaying one of them is rejected but does not end a session.
+
+Old instances cannot log in, refresh or log out once the migration has run. Keep the time they run beside it short.
+
+Rolling back needs a manual schema change and signs everyone out, because digests cannot be turned back into tokens.
+
+### If the migration fails
+
+`prisma migrate deploy` does not wrap a migration file in a transaction. This file has its own, so a failure leaves the table as it was. The deploy log may show only `current transaction is aborted`. Later deploys stop with error `P3009` until the failed record is cleared. Fix the cause, then run this from `server/` with `DATABASE_URL` set to the affected database, and deploy again:
+
+```sh
+npx prisma migrate resolve --rolled-back 20261229_refresh_token_families
+```
+
 ## Verification checklist
 
 After deployment, confirm:

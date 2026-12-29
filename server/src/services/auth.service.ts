@@ -3,8 +3,7 @@ import jwt from "jsonwebtoken";
 import crypto from "node:crypto";
 import {
   createRefreshToken,
-  findRefreshToken,
-  revokeRefreshToken,
+  revokeRefreshTokenFamily,
   rotateRefreshToken,
 } from "../repositories/refreshToken.repository.js";
 import { writeAuditLog } from "./audit.service.js";
@@ -47,7 +46,20 @@ export async function refreshAccessToken(
     nextRefreshTokenExpiresAt,
   );
 
-  if (!rotated) {
+  if (!rotated?.rotated) {
+    if (rotated?.revoked) {
+      try {
+        await writeAuditLog({
+          actorId: rotated.userId,
+          action: "AUTH_REFRESH_TOKEN_REUSE",
+          targetType: "USER",
+          targetId: rotated.userId,
+          metadata: {},
+        });
+      } catch {
+        console.error("Unable to record refresh token reuse");
+      }
+    }
     throw unauthorized("Invalid refresh token");
   }
 
@@ -70,24 +82,18 @@ export async function refreshAccessToken(
 export async function logoutUser(
   refreshToken: string,
 ) {
-  const storedToken =
-    await findRefreshToken(refreshToken);
+  const userId =
+    await revokeRefreshTokenFamily(refreshToken);
 
-  if (!storedToken) {
+  if (!userId) {
     return;
   }
-
-  if (storedToken.revoked_at) {
-    return;
-  }
-
-  await revokeRefreshToken(refreshToken);
 
   await writeAuditLog({
-    actorId: storedToken.user_id,
+    actorId: userId,
     action: "AUTH_LOGOUT",
     targetType: "USER",
-    targetId: storedToken.user_id,
+    targetId: userId,
     metadata: {},
   });
 }
