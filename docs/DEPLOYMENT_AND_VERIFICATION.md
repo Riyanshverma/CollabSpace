@@ -51,7 +51,27 @@ The migration `20261229_refresh_token_families` hashes the tokens that are alrea
 
 Old instances cannot log in, refresh or log out once the migration has run. Keep the time they run beside it short.
 
-Rolling back needs a manual schema change and signs everyone out, because digests cannot be turned back into tokens.
+### Rolling back the upgrade
+
+Rolling back deletes every refresh token, because digests cannot be turned back into tokens. Everyone is signed out. Access tokens already issued keep working until they expire, at most 15 minutes.
+
+1. Stop all new instances. When one starts, it runs `prisma migrate deploy` and applies the migration again.
+2. Run this SQL on the database:
+
+```sql
+BEGIN;
+DELETE FROM "refresh_tokens";
+DROP INDEX "idx_refresh_tokens_family_id";
+ALTER TABLE "refresh_tokens" DROP COLUMN "family_id";
+ALTER TABLE "refresh_tokens" RENAME COLUMN "token_hash" TO "token";
+ALTER TABLE "refresh_tokens" ALTER COLUMN "token" TYPE TEXT;
+ALTER INDEX "refresh_tokens_token_hash_key" RENAME TO "refresh_tokens_token_key";
+CREATE INDEX "idx_refresh_tokens_token" ON "refresh_tokens"("token");
+DELETE FROM "_prisma_migrations" WHERE "migration_name" = '20261229_refresh_token_families';
+COMMIT;
+```
+
+3. Deploy the previous version.
 
 ### If the migration fails
 
