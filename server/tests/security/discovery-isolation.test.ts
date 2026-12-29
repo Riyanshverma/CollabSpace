@@ -245,9 +245,9 @@ describe("public RepoAtlas and connected repositories", () => {
   });
   const graph = (overview: string) => ({ schemaVersion: 2, overview, nodes: [{ id: "n", label: "open issue", filePaths: ["src/issue.ts"] }], edges: [] });
 
-  // Same owner, name and commit for both rows: only repository_id tells them apart.
+  // Same owner, name, branch and commit for both rows: only repository_id tells them apart.
   async function createSnapshotAndJob(owner: { repositoryId: string; workspaceId: string } | null, name: string, label: string) {
-    const scope = { repository_id: owner?.repositoryId ?? null, workspace_id: owner?.workspaceId ?? null, owner_login: "test-owner", repository_name: name, commit_sha: BRANCH_SHA };
+    const scope = { repository_id: owner?.repositoryId ?? null, workspace_id: owner?.workspaceId ?? null, owner_login: "test-owner", repository_name: name, branch_name: "main", commit_sha: BRANCH_SHA };
     const snapshot = await prisma.repo_atlas_snapshots.create({ data: { ...scope, graph: graph(`${label} snapshot`), warnings: [] } });
     const job = await prisma.repo_atlas_jobs.create({ data: { ...scope, status: "FAILED", stage: "FAILED", error_message: `${label} error` } });
     return { snapshot, job };
@@ -274,7 +274,7 @@ describe("public RepoAtlas and connected repositories", () => {
     const issue = await send("get", path.issue);
     expect(issue.status).toBe(200);
     expect(issue.body.architecture).toEqual({ hasSnapshot: false, commitSha: null, overview: null, suggestedModules: [] });
-    expect(githubCalls()).toContain(`${GITHUB}/repos/test-owner/${repository.name}/branches/main`);
+    expect(githubCalls()).toContain(`${GITHUB}/repos/test-owner/${repository.name}/issues/5`);
   });
 
   it("returns the public snapshot and job even when connected ones are newer", async () => {
@@ -294,14 +294,31 @@ describe("public RepoAtlas and connected repositories", () => {
     expect(issue.body.architecture).toMatchObject({ hasSnapshot: true, overview: "Public snapshot" });
   });
 
+  it("processes a public job but not a connected one", async () => {
+    const { repository, scope } = await createConnectedRepository();
+    const published = await createSnapshotAndJob(null, repository.name, "Public");
+    const connected = await createSnapshotAndJob(scope, repository.name, "Connected");
+    const process = (jobId: string) => send("post", `/github/public/architecture/jobs/${jobId}/process`);
+
+    const denied = await process(connected.job.id);
+    expect(denied).toEqual({ status: 404, body: { message: "Public Architecture analysis job not found." } });
+    expect(await process(randomUUID())).toEqual(denied);
+    expect(await prisma.repo_atlas_jobs.findUnique({ where: { id: connected.job.id } })).toEqual(connected.job);
+
+    const served = await process(published.job.id);
+    expect([served.status, served.body.job?.id]).toEqual([202, published.job.id]);
+    expect(githubCalls()).toEqual([]);
+  });
+
   it("starts a separate public job while a connected one is running", async () => {
     const { repository, scope } = await createConnectedRepository();
     const connected = await prisma.repo_atlas_jobs.create({ data: { active_key: `connected:${repository.id}`, repository_id: repository.id, workspace_id: scope.workspaceId, owner_login: "test-owner", repository_name: repository.name, status: "RUNNING" } });
 
     const response = await send("post", `/github/public/test-owner/${repository.name}/architecture/generate`);
 
-    // 503 rather than a reused job: the new job cannot be queued without Redis.
-    expect(response).toEqual({ status: 503, body: { message: "Architecture map queue is unavailable. Start Redis and the RepoAtlas worker, then retry." } });
+    expect(response.status).toBe(202);
+    expect(response.body.reused).toBe(false);
+    expect(response.body.job.id).not.toBe(connected.id);
     expect(await prisma.repo_atlas_jobs.findUnique({ where: { id: connected.id } })).toEqual(connected);
     expect(await prisma.repo_atlas_jobs.findMany({ where: { id: { not: connected.id } } })).toMatchObject([{ repository_id: null, workspace_id: null }]);
   });

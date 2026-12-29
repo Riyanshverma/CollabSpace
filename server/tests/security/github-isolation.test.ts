@@ -26,7 +26,6 @@ const NO_PULL = "Pull request not found.";
 const NO_CONTRIBUTOR = "Contributor not found.";
 const NO_CODE_TASK = "Repository task not found or you have not joined its repository.";
 const NO_JOB = "Architecture analysis job not found.";
-const NO_QUEUE = "Architecture map queue is unavailable. Start Redis and the RepoAtlas worker, then retry.";
 const NEW_GITHUB_ID = 4242;
 const GITHUB = "https://api.github.com";
 
@@ -191,13 +190,13 @@ const routes: RouteCase[] = [
     control: { status: 200, check: (body, fx) => expect(body.repository.id).toBe(fx.repo.id) },
   },
   {
-    // Without Redis the request stops at the queue; the job row shows it got past the guards.
+    // The queued job row shows the request got past the guards.
     name: "POST architecture generate", method: "post", path: (i) => `${repoPath(i)}/architecture/generate`, denial: [404, NO_REPOSITORY],
     control: {
-      status: 503,
+      status: 202,
       check: async (body, fx) => {
-        expect(body.message).toBe(NO_QUEUE);
-        expect(await prisma.repo_atlas_jobs.count({ where: { repository_id: fx.repo.id, stage: "QUEUE_UNAVAILABLE" } })).toBe(1);
+        expect(body.reused).toBe(false);
+        expect(await prisma.repo_atlas_jobs.count({ where: { repository_id: fx.repo.id, status: "QUEUED" } })).toBe(1);
       },
     },
   },
@@ -218,6 +217,11 @@ const routes: RouteCase[] = [
   {
     name: "GET architecture job", method: "get", path: (i) => `/github/architecture/jobs/${i.job}`, denial: [404, NO_JOB],
     control: { status: 200, check: (body, fx) => expect(body.job.job.id).toBe(fx.ids.job) },
+  },
+  {
+    // The fixture job is finished, so processing returns it without doing any work.
+    name: "POST architecture job process", method: "post", path: (i) => `/github/architecture/jobs/${i.job}/process`, denial: [404, NO_JOB],
+    control: { status: 202, check: (body, fx) => expect(body.job.id).toBe(fx.ids.job) },
   },
 ];
 
