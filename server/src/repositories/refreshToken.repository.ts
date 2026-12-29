@@ -45,6 +45,19 @@ async function revokeFamily(tx: Prisma.TransactionClient, familyId: string) {
   return count > 0;
 }
 
+export async function hasLiveRefreshToken(familyId: string) {
+  const live = await prisma.refresh_tokens.findFirst({
+    where: {
+      family_id: familyId,
+      revoked_at: null,
+    },
+    select: {
+      id: true,
+    },
+  });
+  return live !== null;
+}
+
 /** Returns the user id only when the token's family still had something to revoke. */
 export async function revokeRefreshTokenFamily(token: string) {
   return prisma.$transaction(async (tx) => {
@@ -105,6 +118,7 @@ export async function rotateRefreshToken(
 
     return {
       userId: current.user_id,
+      familyId: current.family_id,
       rotated: true as const,
     };
   });

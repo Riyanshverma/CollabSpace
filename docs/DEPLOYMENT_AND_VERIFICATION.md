@@ -41,6 +41,8 @@ Provider integrations and email notifications need their own OAuth or SMTP confi
 
 Refresh tokens are stored as SHA-256 digests. Each sign-in starts one session, and every rotation stays in that session. Using a rotated or logged-out refresh token again ends that session. Other sessions of the same user keep working.
 
+When a session ends, its access tokens stop working at once. Access tokens issued before the upgrade, or by an old instance, name no session. They work until they expire, at most 15 minutes. Old instances do not check whether a session has ended.
+
 ### Upgrading to hashed refresh tokens
 
 The migration `20261229_refresh_token_families` hashes the tokens that are already stored, so signed-in users stay signed in. Tokens rotated before the upgrade are not linked to their replacements. Replaying one of them is rejected but does not end a session.

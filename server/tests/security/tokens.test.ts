@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
+import jwt from "jsonwebtoken";
 import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import app from "../../src/app.js";
+import { hasLiveRefreshToken } from "../../src/repositories/refreshToken.repository.js";
 import { writeAuditLog } from "../../src/services/audit.service.js";
 import { issueUserSession } from "../../src/services/auth.service.js";
 import { prisma } from "../setup.js";
@@ -15,6 +17,11 @@ import {
 vi.mock("../../src/services/audit.service.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../src/services/audit.service.js")>();
   return { ...original, writeAuditLog: vi.fn(original.writeAuditLog) };
+});
+
+vi.mock("../../src/repositories/refreshToken.repository.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../src/repositories/refreshToken.repository.js")>();
+  return { ...original, hasLiveRefreshToken: vi.fn(original.hasLiveRefreshToken) };
 });
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -351,5 +358,97 @@ describe("authentication token security", () => {
     expect(rotation?.status).toBe(200);
     expect(ending?.status).toBe(endStatus);
     expect(await liveTokens(user.id)).toEqual([]);
+  });
+});
+
+describe("access tokens follow their session", () => {
+  const account = (accessToken: string) =>
+    request(app).get("/auth/github/account").set("Authorization", `Bearer ${accessToken}`);
+
+  const signed = (claims: object) => jwt.sign(claims, process.env.JWT_SECRET!);
+
+  it.each([
+    ["a refresh token is reused", async (refreshToken: string) => {
+      const rotated = (await refresh(refreshToken)).body.data;
+      expect((await refresh(refreshToken)).status).toBe(401);
+      return [rotated.accessToken as string];
+    }],
+    ["the user logs out", async (refreshToken: string) => {
+      expect((await logout(refreshToken)).status).toBe(200);
+      return [];
+    }],
+  ])("refuses access tokens as soon as %s, but not those of another session", async (_label, endSession) => {
+    const user = await createUser();
+    const ended = await issueUserSession(user);
+    const other = await issueUserSession(user);
+    expect((await account(ended.accessToken)).status).toBe(200);
+
+    const later = await endSession(ended.refreshToken);
+
+    for (const accessToken of [ended.accessToken, ...later]) {
+      const response = await account(accessToken);
+      expect(response.status).toBe(401);
+      expect(response.body.message).toBe("Invalid or expired token");
+    }
+    expect((await account(other.accessToken)).status).toBe(200);
+  });
+
+  it("keeps the old and the new access token working after a rotation", async () => {
+    const user = await createUser();
+    const session = await issueUserSession(user);
+    const rotated = (await refresh(session.refreshToken)).body.data;
+    const [row] = await prisma.refresh_tokens.findMany({ where: { user_id: user.id }, take: 1 });
+
+    for (const accessToken of [session.accessToken, rotated.accessToken as string]) {
+      expect(jwt.decode(accessToken)).toMatchObject({ sub: user.id, sid: row!.family_id });
+      expect((await account(accessToken)).status).toBe(200);
+    }
+  });
+
+  it("accepts a token without a session id", async () => {
+    const user = await createUser();
+
+    expect((await account(issueAccessToken(user.id))).status).toBe(200);
+  });
+
+  it.each([
+    ["a non-UUID string", "not-a-uuid"],
+    ["a number", 5],
+    ["null", null],
+  ])("refuses a session id that is %s without looking it up", async (_label, sid) => {
+    const user = await createUser();
+    vi.mocked(hasLiveRefreshToken).mockClear();
+
+    const response = await account(signed({ sub: user.id, sid }));
+
+    expect(response.status).toBe(401);
+    expect(response.body.message).toBe("Invalid or expired token");
+    expect(hasLiveRefreshToken).not.toHaveBeenCalled();
+  });
+
+  it("answers a failed session lookup as a server error, not as a bad token", async () => {
+    const user = await createUser();
+    const session = await issueUserSession(user);
+    vi.mocked(hasLiveRefreshToken).mockRejectedValueOnce(new Error("database unavailable"));
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const response = await account(session.accessToken);
+    errorLog.mockRestore();
+
+    expect(response.status).toBeGreaterThanOrEqual(500);
+  });
+
+  it("does not start a GitHub link with an access token of an ended session", async () => {
+    const user = await createUser();
+    const session = await issueUserSession(user);
+    await logout(session.refreshToken);
+
+    const response = await request(app)
+      .post("/auth/github/start")
+      .set("Authorization", `Bearer ${session.accessToken}`)
+      .send({ intent: "LINK" });
+
+    expect(response.status).toBe(401);
+    expect(response.body.message).toBe("Invalid or expired token");
   });
 });
