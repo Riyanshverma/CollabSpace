@@ -43,6 +43,8 @@ Refresh tokens are stored as SHA-256 digests. Each sign-in starts one session, a
 
 When a session ends, its access tokens stop working at once. Access tokens issued before the upgrade, or by an old instance, name no session. They work until they expire, at most 15 minutes. Old instances do not check whether a session has ended.
 
+A temporary server failure during refresh keeps the user signed in, and the next request tries again. If the server replaced the refresh token but the reply was lost, that next try is refused and the user signs in again. Deploy the client before or together with the server. Tabs that are already open keep the old client code until they are reloaded.
+
 ### Upgrading to hashed refresh tokens
 
 The migration `20261229_refresh_token_families` hashes the tokens that are already stored, so signed-in users stay signed in. Tokens rotated before the upgrade are not linked to their replacements. Replaying one of them is rejected but does not end a session.
