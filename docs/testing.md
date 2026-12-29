@@ -1,129 +1,73 @@
-# Testing CollabSpace
+# Testing GitCollab
 
-CollabSpace uses three intentional layers of tests:
+The repository has server unit and PostgreSQL integration tests, client unit tests, and Playwright browser specs. GitHub Actions runs server unit and integration tests, the server build, client tests, lint and build, and a Render image build on pull requests and pushes to `main` and `develop`. Playwright is not run in CI.
 
-- **Unit tests** exercise pure GitHub parsing and webhook-signature logic without a database.
-- **Integration/API tests** use a separate local PostgreSQL database named `gitcollab_it_20261226_01`. They cover route wiring, tenant and repository access boundaries, notifications, and audit behavior.
-- **Browser tests** use Playwright only for critical user journeys. They run against a manually prepared local or deployed test environment; they never use a production account or repository.
+## Safety requirements
 
-## Safety rules
-
-- Never point `DATABASE_URL_TEST` at production or a shared database.
-- Never place GitHub tokens, webhook secrets, or real credentials in this repository.
-- Use a dedicated public GitHub test repository and test accounts for the manual GitHub lifecycle checks.
-- Treat a repository ID supplied by a browser as untrusted. Tests must prove access is scoped to the joined repository.
+- Never point `DATABASE_URL_TEST` at production, a shared database, or a non-loopback host.
+- Database-backed tests accept only a local PostgreSQL database named `gitcollab_it_20261226_gemini_01` and verify both PostgreSQL and client addresses are loopback.
+- Keep GitHub tokens, webhook secrets, OAuth credentials, and production data out of the repository and test output.
+- Use a dedicated GitHub test repository and test accounts for any live integration checks.
 
 ## Prerequisites
 
-1. Start local PostgreSQL.
-2. Copy `server/.env.example` to `server/.env` and set a local `DATABASE_URL` and `JWT_SECRET`.
-3. Install dependencies in both `server` and `client`.
+Install Node.js 22 and npm, install dependencies in `server` and `client`, and run a local PostgreSQL instance that accepts TCP connections on loopback. Create a disposable database named `gitcollab_it_20261226_gemini_01` and a local database role with permission to create and clear test data.
 
-## Run unit tests
+## Server unit tests
+
+From the `server` directory:
 
 ```powershell
-cd C:\CollabSpace\server
+npm ci
+npx prisma generate
 npm run test:unit
 ```
 
-These tests cover GitHub closing references such as `Fixes #123` and constant-time webhook signature validation.
+Unit tests do not use the integration database. They cover deterministic graph analysis, GitHub parsing and OAuth/webhook validation, and other isolated service logic.
 
-## Run API integration tests
+## Server integration tests
 
-The test setup runs only when `DATABASE_URL_TEST` points to a local database named `gitcollab_it_20261226_01`, the same name CI uses. It does not fall back to `DATABASE_URL`. The name is set in `server/tests/setup.ts`.
-
-PostgreSQL must also see the connection as coming from and arriving at a loopback address. A container with a published port (`-p 5433:5432`) does not meet this, so the setup refuses it with `PostgreSQL identity check failed`.
-
-### Local PostgreSQL service
-
-This works on Windows, macOS and Linux. Replace `USER` and `PASSWORD` with your local PostgreSQL credentials.
+Set both database variables to the exact disposable database on the local machine. Substitute your local role and password; URL-encode reserved characters in the password.
 
 ```powershell
-cd C:\CollabSpace\server
-$env:DATABASE_URL = "postgresql://USER:PASSWORD@127.0.0.1:5432/collabspace"
-node scripts/recreate-test-db.mjs
-$env:DATABASE_URL = "postgresql://USER:PASSWORD@127.0.0.1:5432/gitcollab_it_20261226_01"
-$env:DATABASE_URL_TEST = $env:DATABASE_URL
-npx prisma migrate deploy
-npm run test:integration
-```
-
-The script drops and recreates only `gitcollab_it_20261226_01`. It uses the first URL for the server and credentials, and does not change the `collabspace` database.
-
-### Docker on Linux
-
-This is what CI does. Stop any PostgreSQL service that already uses port `5432` first.
-
-```bash
-docker run --detach --rm --name gitcollab-test-postgres --network host \
-  --env POSTGRES_USER=ci --env POSTGRES_PASSWORD=ci \
-  --env POSTGRES_DB=gitcollab_it_20261226_01 \
-  postgres:16-alpine postgres -c listen_addresses=127.0.0.1
-
 cd server
-export DATABASE_URL=postgresql://ci:ci@127.0.0.1:5432/gitcollab_it_20261226_01
-export DATABASE_URL_TEST=$DATABASE_URL
+$env:DATABASE_URL_TEST = "postgresql://<local-user>:<local-password>@127.0.0.1:5432/gitcollab_it_20261226_gemini_01"
+$env:DATABASE_URL = $env:DATABASE_URL_TEST
 npx prisma migrate deploy
 npm run test:integration
 ```
 
-Docker Desktop on Windows and macOS does not share the host network by default, so use a local PostgreSQL service there.
+The integration setup rejects a different database name, a remote host, or a non-loopback PostgreSQL/client address. A container with a published port (`-p 5433:5432`) is rejected, because PostgreSQL does not see the connection as loopback; CI runs its container with `--network host` on Linux. It clears test rows before each test, so use this database only for this suite. Do not run it against your development database.
 
-Never point either variable at a shared or production database.
+The security tests check that GitHub, RepoAtlas and AI routes answer a request for another workspace's resource exactly as they answer one for a resource that does not exist, and that Socket.IO connections cannot join or receive events from a workspace the user does not belong to. See [tenant isolation](../server/docs/tenant-isolation.md).
 
-The suite clears only `gitcollab_it_20261226_01` before each test. It checks that:
+**Known limitation:** the Socket.IO tests replace Redis presence with a stand-in, so storing and expiring presence in Redis is not covered.
 
-- a workspace member cannot discover or open a repository they have not joined;
-- a contributor cannot approve their own task claim;
-- notifications are private to their recipient and can be marked read;
-- GitHub, RepoAtlas, and AI routes answer a request for another workspace's resource exactly as they answer one for a resource that does not exist;
-- Socket.IO connections cannot join, or receive events from, a workspace the user does not belong to;
-- duplicate GitHub delivery IDs create one activity record, and older GitHub task events cannot overwrite newer state;
-- existing tenant, RBAC, token, onboarding, audit, graph, and task validation tests remain protected.
+## Client tests, lint, and build
 
-## Run client tests
+From the `client` directory:
 
 ```powershell
-cd C:\CollabSpace\client
+npm ci
 npm test
+npm run lint
+npm run build
 ```
 
-## Run the browser smoke journey
+## Playwright browser specs
 
-Install Chromium once, then run CollabSpace locally in separate terminals.
+The Playwright specs are not run by CI and currently include an older email/password sign-in journey. The current app routes `/login` back to the public home and uses GitHub OAuth, so those specs need updating before they can serve as verification of the current sign-in flow. Do not provide production credentials to the browser suite. The `E2E_BASE_URL`, `E2E_MAINTAINER_EMAIL`, `E2E_MAINTAINER_PASSWORD`, and `E2E_REPO_ATLAS_REPOSITORY_ID` variables used in the specs are for a dedicated local test deployment and test account only.
 
-```powershell
-cd C:\CollabSpace\client
-npx playwright install chromium
-$env:E2E_BASE_URL = "http://127.0.0.1:5173"
-$env:E2E_MAINTAINER_EMAIL = "maintainer-test@example.test"
-$env:E2E_MAINTAINER_PASSWORD = "your-test-password"
-npm run test:e2e
-```
+## Manual public-flow checklist
 
-The browser smoke test signs into a test account and confirms the repository-first experience is reachable. It intentionally skips unless the test-account variables are provided.
+Use a local or staging deployment with no production user data:
 
-## Manual GitHub integration checklist
+1. Open `/` and enter a public repository such as `facebook/react`.
+2. Refresh the repository route directly and confirm the page still loads.
+3. Open a public issue route and confirm issue context appears.
+4. Generate an architecture map and confirm it identifies the analyzed commit.
+5. Open `/issues` and `/profile`; confirm the GitHub sign-in path is available while signed out.
+6. With a dedicated test GitHub OAuth App, sign in and verify personalized issue/profile requests.
+7. If webhooks are configured, redeliver a test event and confirm the delivery is deduplicated.
 
-Use a dedicated GitHub test repository with a webhook pointing at your public HTTPS tunnel or deployed API.
-
-1. Connect the repository as its maintainer in CollabSpace.
-2. Generate a contributor code and join with a separate CollabSpace account.
-3. Filter for an unassigned task, request the task, and approve it as the maintainer.
-4. Confirm GitHub assigned the contributor.
-5. Open a PR whose title or description contains `Fixes #<task-number>`.
-6. Sync the repository or wait for the webhook; confirm the task displays the PR, review state, and merge state.
-7. Submit a review, request changes, merge the PR, and confirm the relevant in-app notification appears once.
-8. Redeliver the same GitHub webhook event from GitHub’s delivery screen; confirm no duplicate activity or notification is created.
-9. Remove the contributor from the repository community and confirm direct repository URLs no longer reveal data.
-
-## CI
-
-GitHub Actions runs builds, unit tests, and PostgreSQL-backed API tests on every pull request and push to `main`. Playwright is intentionally not run in CI yet because it needs a non-production test account and a real GitHub test repository. Its reports, traces, and screenshots are retained locally on failures.
-
-## Known limits
-
-- GitHub OAuth and webhook delivery need valid external configuration and cannot be fully mocked as proof of production access.
-- Repository sync imports the accessible GitHub data for the connected account; use the manual checklist to verify revoked GitHub permissions and rate-limit behavior.
-- The Socket.IO tests replace Redis presence with a stand-in, so storing and expiring presence in Redis is not covered.
-- E2E credentials are local environment variables only, never committed secrets.
+The manual flow does not replace automated tests. For the deployment topology and remaining checks, see [deployment and verification](DEPLOYMENT_AND_VERIFICATION.md).
