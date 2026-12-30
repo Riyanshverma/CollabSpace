@@ -26,6 +26,7 @@ The test bootstrap is `tests/setup.ts`. It refuses to run unless `DATABASE_URL_T
 | `github-isolation.test.ts` | Every workspace-scoped GitHub and RepoAtlas route, maintainer and admin boundaries, and mixed parent and child IDs |
 | `discovery-isolation.test.ts` | Discovery, saved issues, notifications, contributor codes and public RepoAtlas maps |
 | `discovery-detail-isolation.test.ts` | The repository connection shown in public issue detail |
+| `public-cache-isolation.test.ts` | Signed-in issue detail, connected architecture and job processing, which must not use the public GitHub cache |
 | `ai-isolation.test.ts` | AI analysis, proposals, decisions and cited evidence |
 | `realtime-isolation.test.ts` | Socket.IO sign-in, workspace joins, heartbeats, leaves and event delivery |
 
